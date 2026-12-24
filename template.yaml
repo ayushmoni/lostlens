@@ -1,0 +1,212 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  LostLens - AI-powered campus lost & found. S3 + Rekognition + Lambda +
+  API Gateway (HTTP API) + DynamoDB + SNS. Sized for the AWS Free Tier.
+
+Parameters:
+  CampusName:
+    Type: String
+    Default: "My Campus"
+    MaxLength: 40
+    Description: Shown in the app header, e.g. "SRM KTR" or "Hostel Block C".
+  DeskEmail:
+    Type: String
+    Default: ""
+    Description: Optional. Lost & found desk email that gets every alert (you must confirm the AWS email).
+  RetentionDays:
+    Type: Number
+    Default: 60
+    MinValue: 7
+    MaxValue: 365
+    Description: Posts and photos are deleted automatically after this many days.
+
+Conditions:
+  HasDeskEmail: !Not [!Equals [!Ref DeskEmail, ""]]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    MemorySize: 512
+    Timeout: 20
+
+Resources:
+  # ---------------------------------------------------------------- storage
+  PhotosBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [POST]
+            AllowedOrigins: ["*"]
+            AllowedHeaders: ["*"]
+            MaxAge: 3000
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-photos
+            Status: Enabled
+            Prefix: uploads/
+            ExpirationInDays: !Ref RetentionDays
+          - Id: abort-incomplete
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+  PhotosBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref PhotosBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt PhotosBucket.Arn
+              - !Sub "${PhotosBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  ItemsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      # Provisioned 5/5 (table + index) stays inside the always-free 25 RCU / 25 WCU.
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 }
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+        - { AttributeName: gsi1pk, AttributeType: S }
+        - { AttributeName: gsi1sk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      GlobalSecondaryIndexes:
+        - IndexName: gsi1
+          KeySchema:
+            - { AttributeName: gsi1pk, KeyType: HASH }
+            - { AttributeName: gsi1sk, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+          ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 }
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+
+  # ---------------------------------------------------------------- alerts
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: LostLens
+
+  DeskSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasDeskEmail
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref DeskEmail
+
+  # ---------------------------------------------------------------- API
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 40
+        ThrottlingRateLimit: 20
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: LostLens web app + API
+      CodeUri: src/
+      Handler: app.handler
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref ItemsTable
+          BUCKET_NAME: !Ref PhotosBucket
+          TOPIC_ARN: !Ref AlertsTopic
+          CAMPUS_NAME: !Ref CampusName
+          RETENTION_DAYS: !Ref RetentionDays
+          NOTIFY_SCORE: "60"
+      Policies:
+        # Least privilege: only this table, this bucket's uploads/ prefix, this topic.
+        - Version: "2012-10-17"
+          Statement:
+            - Sid: Table
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:Query
+              Resource:
+                - !GetAtt ItemsTable.Arn
+                - !Sub "${ItemsTable.Arn}/index/gsi1"
+            - Sid: Photos
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:DeleteObject
+              Resource: !Sub "${PhotosBucket.Arn}/uploads/*"
+            - Sid: Rekognition
+              Effect: Allow
+              Action:
+                - rekognition:DetectLabels
+                - rekognition:DetectText
+                - rekognition:DetectModerationLabels
+              Resource: "*"
+            - Sid: Alerts
+              Effect: Allow
+              Action:
+                - sns:Publish
+                - sns:Subscribe
+              Resource: !Ref AlertsTopic
+      Events:
+        Root:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /
+            Method: GET
+        Proxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /{proxy+}
+            Method: ANY
+
+  ApiFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ApiFunction}"
+      RetentionInDays: 14
+
+Outputs:
+  AppUrl:
+    Description: Open this on your phone. This is the link you submit.
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/"
+  PhotosBucketName:
+    Value: !Ref PhotosBucket
+  TableName:
+    Value: !Ref ItemsTable
+  AlertsTopicArn:
+    Value: !Ref AlertsTopic

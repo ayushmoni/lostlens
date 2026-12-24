@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>LostLens · {{CAMPUS_NAME}} Lost &amp; Found</title>
+  <meta name="description" content="Snap a photo of what you found. AI tags it and matches it to whoever lost it.">
+  <meta name="theme-color" content="#232F3E">
+  <link rel="icon" href="static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/">
+      <img src="static/favicon.svg" alt="" width="28" height="28">
+      <span>LostLens</span>
+      <small id="campus-name">{{CAMPUS_NAME}}</small>
+    </a>
+    <nav class="topnav">
+      <a href="#/found">I found something</a>
+      <a href="#/lost">I lost something</a>
+      <a href="#/browse">Browse</a>
+      <a href="#/mine">My posts</a>
+    </nav>
+  </header>
+
+  <main id="app" aria-live="polite"></main>
+
+  <nav class="tabbar" aria-label="Main">
+    <a href="#/" data-tab="home"><span class="ico">⌂</span>Home</a>
+    <a href="#/found" data-tab="found"><span class="ico">📷</span>Found</a>
+    <a href="#/lost" data-tab="lost"><span class="ico">🔎</span>Lost</a>
+    <a href="#/browse" data-tab="browse"><span class="ico">▦</span>Browse</a>
+    <a href="#/mine" data-tab="mine"><span class="ico">★</span>Mine</a>
+  </nav>
+
+  <div id="toast" role="status"></div>
+
+  <template id="tpl-home">
+    <section class="hero">
+      <h1>Lost something on campus?<br><span>Let AI find it.</span></h1>
+      <p>Snap a photo of anything you find. Amazon Rekognition tags it in seconds and matches it to the person looking for it.</p>
+      <div class="cta">
+        <a class="btn btn-primary" href="#/found">📷 I found something</a>
+        <a class="btn btn-ghost" href="#/lost">🔎 I lost something</a>
+      </div>
+    </section>
+    <section class="stats" id="stats">
+      <div><b data-stat="found">–</b><span>items found</span></div>
+      <div><b data-stat="lost">–</b><span>lost reports</span></div>
+      <div><b data-stat="reunited">–</b><span>reunited</span></div>
+    </section>
+    <section>
+      <div class="section-head">
+        <h2>Recently found</h2>
+        <a href="#/browse">See all →</a>
+      </div>
+      <div class="grid" id="recent"></div>
+    </section>
+    <section class="how">
+      <h2>How it works</h2>
+      <ol>
+        <li><b>Snap.</b> Photograph the item where you found it.</li>
+        <li><b>AI tags it.</b> Rekognition labels it and reads any text, like a name on an ID card.</li>
+        <li><b>Match.</b> Lost reports are scored against found items by object, text, colour, place and time.</li>
+        <li><b>Reunite.</b> The owner proves it's theirs with a detail only they'd know.</li>
+      </ol>
+    </section>
+  </template>
+
+  <template id="tpl-found">
+    <section class="card form-card">
+      <h1>I found something</h1>
+      <p class="muted">A clear photo is all we need. AI does the describing.</p>
+      <form id="found-form" novalidate>
+        <label class="photo-drop" id="photo-drop">
+          <input type="file" accept="image/*" capture="environment" name="photo" required>
+          <span class="photo-empty">📷<b>Take or choose a photo</b><small>Just the item, no faces please</small></span>
+          <img class="photo-preview" alt="Preview of your photo" hidden>
+        </label>
+        <div class="field">
+          <span class="label">Colour <small class="muted">(guessed from your photo)</small></span>
+          <div class="chips color-chips" data-name="color"></div>
+        </div>
+        <label class="field"><span class="label">Where did you find it?</span>
+          <select name="location" required></select></label>
+        <label class="field"><span class="label">Where is it now?</span>
+          <select name="handover">
+            <option>With me</option>
+            <option>Security desk / main gate</option>
+            <option>Library front desk</option>
+            <option>Hostel warden</option>
+            <option>Department office</option>
+          </select></label>
+        <label class="field"><span class="label">Anything to add? <small class="muted">(optional)</small></span>
+          <textarea name="description" maxlength="500" rows="2" placeholder="e.g. Left on the 2nd-floor reading table"></textarea></label>
+        <label class="field"><span class="label">Email me when someone claims it <small class="muted">(optional)</small></span>
+          <input type="email" name="alertEmail" placeholder="you@college.edu" autocomplete="email"></label>
+        <button class="btn btn-primary btn-block" type="submit">Post found item</button>
+      </form>
+    </section>
+  </template>
+
+  <template id="tpl-lost">
+    <section class="card form-card">
+      <h1>I lost something</h1>
+      <p class="muted">Describe it like you'd describe it to a friend. We'll check every found item.</p>
+      <form id="lost-form" novalidate>
+        <label class="field"><span class="label">What did you lose?</span>
+          <input name="title" maxlength="80" required placeholder="e.g. Blue Milton water bottle"></label>
+        <label class="field"><span class="label">Details</span>
+          <textarea name="description" maxlength="500" rows="3" placeholder="Brand, stickers, name written on it, what's inside..."></textarea></label>
+        <div class="field">
+          <span class="label">Colour</span>
+          <div class="chips color-chips" data-name="color"></div>
+        </div>
+        <div class="row">
+          <label class="field"><span class="label">Last seen near</span>
+            <select name="location"></select></label>
+          <label class="field"><span class="label">When?</span>
+            <input type="date" name="lostOn"></label>
+        </div>
+        <label class="photo-drop small" id="photo-drop-lost">
+          <input type="file" accept="image/*" name="photo">
+          <span class="photo-empty">🖼️<b>Have an old photo of it?</b><small>Optional, but it helps the AI</small></span>
+          <img class="photo-preview" alt="Preview of your photo" hidden>
+        </label>
+        <label class="field"><span class="label">Email me when a match turns up <small class="muted">(optional)</small></span>
+          <input type="email" name="alertEmail" placeholder="you@college.edu" autocomplete="email"></label>
+        <button class="btn btn-primary btn-block" type="submit">Find my item</button>
+      </form>
+    </section>
+  </template>
+
+  <template id="tpl-progress">
+    <section class="card progress-card">
+      <div class="scan"><img alt="" hidden><div class="beam"></div></div>
+      <ol class="steps">
+        <li data-step="upload">Uploading photo to Amazon S3</li>
+        <li data-step="ai">Rekognition is looking at it</li>
+        <li data-step="match">Matching against every post</li>
+      </ol>
+    </section>
+  </template>
+
+  <script src="static/app.js" defer></script>
+</body>
+</html>

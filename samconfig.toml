@@ -1,0 +1,16 @@
+# Used by `sam deploy` (scripts/deploy.sh passes the campus name on top of this).
+version = 0.1
+
+[default.global.parameters]
+stack_name = "lostlens"
+region = "ap-south-1"
+
+[default.build.parameters]
+cached = true
+
+[default.deploy.parameters]
+capabilities = "CAPABILITY_IAM"
+resolve_s3 = true
+confirm_changeset = false
+fail_on_empty_changeset = false
+s3_prefix = "lostlens"

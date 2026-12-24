@@ -1,0 +1,5 @@
+__pycache__/
+.pytest_cache/
+.aws-sam/
+*.zip
+.DS_Store
